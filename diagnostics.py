@@ -19,6 +19,43 @@ BLUE = "\033[94m"
 # Resetting terminal formatting after displaying the status.
 RESET = "\033[0m"
 
+def main():
+    """Collects and displays system diagnostics."""
+
+    sys_info = get_system_info()
+
+    print(f"{BLUE}=== LINUX SYSTEM DIAGNOSTICS ==={RESET}")
+
+    print_system_info(sys_info)
+
+    print(f"\n{BLUE}=== RESOURCE DIAGNOSTICS ==={RESET}")
+
+    # Handle memory and disk diagnostics independently so that a failure
+    # in one does not prevent the other from executing.
+    try:
+        mem_info = get_memory_info()
+        mem_usage = calculate_memory_usage(mem_info)
+
+        print_resource_status(
+            "ram", mem_usage["memory_usage_percentage"]
+        )
+
+        print_resource_status(
+            "swap", mem_usage["swap_usage_percentage"]
+        )
+    except (OSError, ValueError) as error:
+        print(f"{RED}Memory diagnostics failed: {error}{RESET}")
+
+    try:
+        disk_info = get_disk_info()
+
+        print_resource_status(
+            "disk", disk_info["disk_usage"]
+        )
+    except (OSError, ValueError) as error:
+        print(f"{RED}Disk diagnostics failed: {error}{RESET}")
+
+
 def get_system_info():
     """Retrieves basic system information."""
 
@@ -40,9 +77,10 @@ def print_system_info(info):
     for key, value in info.items():
         print(f"{key.capitalize()}: {value}")
 
-
-def get_memory_info():
-    """Retrieves memory information."""
+# Accept an alternative file path to allow testing with simulated
+# memory information without modifying actual system files.
+def get_memory_info(path="/proc/meminfo"):
+    """Retrieves memory information in kB."""
 
     memory = {}
 
@@ -56,18 +94,56 @@ def get_memory_info():
     }
 
     # Linux exposes memory statistics through the /proc virtual filesystem.
-    with open("/proc/meminfo", "r") as file:
+    with open(path, "r") as file:
         for line in file:
             parts = line.split()
+
+            # Skip empty lines to avoid accessing an invalid list index.
+            if not parts:
+                continue
+            
             key = parts[0].rstrip(":")
+
             if key in required_keys:
+                # Validate that each required field contains a value before accessing it.
+                if len(parts) < 2:
+                    raise ValueError(f"{key} has no value")
+                
                 value = int(parts[1])  # Convert the value to an integer
-                memory[key] = value
+                memory[key] = value  
+
+    # Use set difference to identify required fields missing from the collected data.
+    missing_keys = required_keys - memory.keys()
+
+    # A nonempty set indicates that one or more required fields are missing.
+    # Sort and join the missing keys to produce a consistent, readable error message.
+    if missing_keys:
+        fields = ", ".join(sorted(missing_keys))
+        raise ValueError(f"missing required fields: {fields}")
+
     return memory
 
 
 def calculate_memory_usage(memory):
     """Calculates physical and swap memory utilization."""
+
+    value_error = "memory calculation failed: "
+
+    # Validate memory values before performing calculations to prevent
+    # division by zero and logically incorrect utilization results.
+    
+    if not (0 < memory["MemTotal"]):
+        raise ValueError(f"{value_error}total memory must be greater than zero")
+
+    if not (0 <= memory["MemAvailable"] <= memory["MemTotal"]):
+        raise ValueError(f"{value_error}available memory cannot be negative or greater than total memory")
+
+    if not (0 <= memory["SwapTotal"]):
+        raise ValueError(f"{value_error}total swap memory cannot be negative")
+
+    if not (0 <= memory["SwapFree"] <= memory["SwapTotal"]):
+        raise ValueError(f"{value_error}free swap memory cannot be negative or greater than total swap memory")
+
 
     # Using MemAvailable instead of MemFree because
     # Linux uses otherwise unused RAM for reclaimable caches and buffers
@@ -88,7 +164,7 @@ def calculate_memory_usage(memory):
     }
 
 def get_disk_info(path="/"):
-    """Retrieves disk usage information."""
+    """Retrieves disk capacity in GiB and utilization as a percentage."""
 
     disk = shutil.disk_usage(path)
 
@@ -147,33 +223,6 @@ def print_resource_status(resource, usage):
     padding = max(1, terminal_width - len(left_text) - len(plain_status)) 
 
     print(f"{left_text}{' ' * padding}{color_coding(status)}{plain_status}{RESET}")
-
-
-def main():
-    """Collects and displays system diagnostics."""
-
-    sys_info = get_system_info()
-    mem_info = get_memory_info()
-    mem_usage = calculate_memory_usage(mem_info)
-    disk_info = get_disk_info()
-
-    print(f"{BLUE}=== LINUX SYSTEM DIAGNOSTICS ==={RESET}")
-
-    print_system_info(sys_info)
-
-    print(f"\n{BLUE}=== RESOURCE DIAGNOSTICS ==={RESET}")
-
-    print_resource_status(
-        "ram", mem_usage["memory_usage_percentage"]
-    )
-
-    print_resource_status(
-        "swap", mem_usage["swap_usage_percentage"]
-    )
-
-    print_resource_status(
-        "disk", disk_info["disk_usage"]
-    )
 
 # Run diagnostics only when the script is executed directly
 # Allowing functions to be imported independently for automated testing
