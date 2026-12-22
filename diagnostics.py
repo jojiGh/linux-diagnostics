@@ -87,7 +87,7 @@ def get_memory_info(path="/proc/meminfo"):
     # Only collecting the fields relevant to RAM and swap diagnostics.
     required_keys = {
         "MemTotal",
-        "MemFree",
+        # "MemFree",
         "MemAvailable",
         "SwapTotal",
         "SwapFree"
